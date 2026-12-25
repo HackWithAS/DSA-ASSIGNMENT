@@ -1,4 +1,4 @@
-public class Main {
+public class Task_03_Perform_first_selection_sort_step {
     public static void main(String[] args) {
         int[] a = {64, 25, 12, 22, 11};
         int minIndex = 0;
