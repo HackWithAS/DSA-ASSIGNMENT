@@ -34,9 +34,28 @@ def compiler():
     return [javac, "--release", "17", "-proc:none"]
 
 
+def expected_for(path):
+    task = path.stem.split("_")[1]
+    return path.with_name(f"Task_{task}_Expected_Output.txt")
+
+
+def inventory_errors(files, outputs):
+    """Find missing, orphaned or ambiguous expected-output pairs."""
+    sources = Counter(expected_for(path) for path in files)
+    expected = set(outputs)
+    errors = []
+    for path, count in sorted(sources.items()):
+        if count > 1:
+            errors.append(f"Multiple Java examples map to {path.as_posix()}")
+        if path not in expected:
+            errors.append(f"Expected output missing: {path.as_posix()}")
+    for path in sorted(expected - sources.keys()):
+        errors.append(f"Expected output has no Java example: {path.as_posix()}")
+    return errors
+
+
 def check_example(path, compile_command):
-    task = path.name.split("_")[1]
-    expected = path.with_name(f"Task_{task}_Expected_Output.txt")
+    expected = expected_for(path)
     name = path.relative_to(ROOT).as_posix()
     if not expected.is_file():
         return "expected output missing", name, ""
@@ -80,14 +99,20 @@ def main():
     args = parser.parse_args()
     if args.jobs < 1 or args.jobs > 8:
         parser.error("--jobs must be from 1 through 8")
+    files = sorted(ROOT.glob("Lab-*/*/Task_*.java"))
+    if not files:
+        parser.error("No Java examples found.")
+    outputs = ROOT.glob("Lab-*/*/Task_*_Expected_Output.txt")
+    errors = inventory_errors(files, outputs)
+    if errors:
+        for error in errors:
+            print(f"FAIL [inventory] {error}")
+        return 1
     try:
         command = compiler()
     except ValueError as error:
         parser.error(str(error))
 
-    files = sorted(ROOT.glob("Lab-*/*/Task_*.java"))
-    if not files:
-        parser.error("No Java examples found.")
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(lambda f: check_example(f, command), files))
 
