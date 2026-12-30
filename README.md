@@ -22,7 +22,8 @@ verifier below uses a fresh temporary directory for each task instead.
 
 ## Check the existing examples
 
-Install a JDK 17 or later (both `java` and `javac`) and Python 3:
+Install a JDK 17 or later and Python 3. The all-task verifier needs the
+`java` launcher and a Java compiler:
 
 ```sh
 python scripts/check_examples.py
@@ -39,10 +40,25 @@ standard output against the checked-in expected output. Only trailing whitespace
 and newline differences are ignored. It does not add or solve new assignments.
 
 Run `python scripts/test_check_examples.py` for the verifier's own synthetic
-inventory tests. These do not invoke Java or change any coursework files.
+inventory and compiler-selection tests. These mock Java invocations and do
+not change any coursework files.
 
-If `javac` is unavailable but an Eclipse Java compiler is already installed,
-set `ECJ_JAR` to the compiler file and run the same command.
+If the standalone `javac` launcher is unavailable, the verifier probes the
+existing `jdk.compiler` module through `java`. It does not download anything.
+If an Eclipse compiler is already installed, explicitly set `ECJ_JAR` to its
+compiler file and run the same command.
+
+The default javac/module path uses strict `--release 17` (including Java 17
+API types). A stripped runtime can have the compiler module but lack release
+API stubs; this is detected before any lab compilation. For a **limited**
+syntax/target regression check with the installed Java APIs, explicitly run:
+
+```sh
+python scripts/check_examples.py --runtime-api-check
+```
+
+This uses `-source 17 -target 17` and does not establish Java 17 API
+compatibility. It is not a replacement for testing with a full JDK.
 
 ## Lab index
 

@@ -22,16 +22,41 @@ def load_expected(path):
     return normalise_output(raw.decode(encoding))
 
 
-def compiler():
+def compiler(*, runtime_api_check=False):
+    java = shutil.which("java")
+    if not java:
+        raise ValueError("Install Java 17 or later; the java launcher is required.")
     ecj = os.environ.get("ECJ_JAR")
     if ecj:
+        if runtime_api_check:
+            raise ValueError("--runtime-api-check is for javac; unset ECJ_JAR first.")
         if not Path(ecj).is_file():
             raise ValueError("ECJ_JAR must point to an existing compiler JAR.")
-        return ["java", "-jar", str(Path(ecj).resolve()), "-17", "-proc:none"]
+        return [java, "-jar", str(Path(ecj).resolve()), "-17", "-proc:none"]
     javac = shutil.which("javac")
-    if not javac:
-        raise ValueError("Install a JDK (javac and java) or set ECJ_JAR.")
-    return [javac, "--release", "17", "-proc:none"]
+    # Some modular runtimes keep jdk.compiler but omit the separate javac
+    # launcher. Use that existing module instead of downloading a compiler.
+    command = [javac] if javac else [java, "-m", "jdk.compiler/com.sun.tools.javac.Main"]
+    options = (["-source", "17", "-target", "17"] if runtime_api_check
+               else ["--release", "17"])
+    command.extend([*options, "-proc:none"])
+    # Probe the exact options. A stripped runtime may include jdk.compiler
+    # but not the historical API stubs needed for --release 17.
+    try:
+        probe = subprocess.run(
+            [*command, "-version"], capture_output=True, text=True, timeout=10,
+        )
+        if probe.returncode == 0:
+            return command
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    if runtime_api_check:
+        raise ValueError("No compatible Java 17 language/target compiler. Install a full JDK.")
+    raise ValueError(
+        "Strict --release 17 compilation unavailable. Install a full JDK 17 or later, "
+        "set ECJ_JAR if already installed, or explicitly choose --runtime-api-check "
+        "for a limited check of Java 17 syntax/target using the installed runtime APIs."
+    )
 
 
 def expected_for(path):
@@ -96,6 +121,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=2,
                         help="parallel compiler workers (default: 2)")
+    parser.add_argument("--runtime-api-check", action="store_true",
+                        help="check Java 17 syntax/target using installed APIs (not strict --release 17)")
     args = parser.parse_args()
     if args.jobs < 1 or args.jobs > 8:
         parser.error("--jobs must be from 1 through 8")
@@ -109,10 +136,13 @@ def main():
             print(f"FAIL [inventory] {error}")
         return 1
     try:
-        command = compiler()
+        command = compiler(runtime_api_check=args.runtime_api_check)
     except ValueError as error:
         parser.error(str(error))
 
+    if args.runtime_api_check:
+        print("Limited runtime API check: Java 17 syntax/target using installed APIs; "
+              "not a check of Java 17 API compatibility.")
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(lambda f: check_example(f, command), files))
 
