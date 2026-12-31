@@ -1,7 +1,8 @@
 """Verifier self-tests using synthetic filenames; no coursework solutions."""
 import contextlib
 import io
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+import tempfile
 import sys
 import subprocess
 import unittest
@@ -145,6 +146,49 @@ class CompilerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "java launcher is required"):
                 checker.compiler()
             run.assert_not_called()
+
+
+class ExampleFailureTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.source = self.root / "Task_01_Demo.java"
+        self.expected = self.root / "Task_01_Expected_Output.txt"
+        self.source.write_text("public class Task_01_Demo {}", encoding="utf-8")
+        self.expected.write_text("42", encoding="utf-8")
+        patcher = patch.object(checker, "ROOT", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_invalid_expected_encoding_fails_before_compiler(self):
+        self.expected.write_bytes(b"\xff bad")
+        with patch.object(checker.subprocess, "run") as run:
+            status, name, detail = checker.check_example(self.source, ["compiler"])
+        self.assertEqual(status, "expected output unreadable")
+        self.assertEqual(name, self.source.name)
+        run.assert_not_called()
+
+    def test_invalid_source_encoding_fails_individually(self):
+        self.source.write_bytes(b"\xff bad")
+        with patch.object(checker.subprocess, "run") as run:
+            status, _, _ = checker.check_example(self.source, ["compiler"])
+        self.assertEqual(status, "source unreadable")
+        run.assert_not_called()
+
+    def test_launch_failure_is_an_example_failure(self):
+        with patch.object(checker.subprocess, "run", side_effect=OSError("synthetic launch error")):
+            status, _, detail = checker.check_example(self.source, ["compiler"])
+        self.assertEqual(status, "process unavailable")
+        self.assertIn("OSError", detail)
+
+    def test_expected_output_is_read_once_before_running(self):
+        ok = subprocess.CompletedProcess([], 0, stdout="42", stderr="")
+        with patch.object(checker, "load_expected", wraps=checker.load_expected) as read, \
+             patch.object(checker.subprocess, "run", return_value=ok):
+            status, _, _ = checker.check_example(self.source, ["compiler"])
+        self.assertEqual(status, "pass")
+        read.assert_called_once_with(self.expected)
 
 
 if __name__ == "__main__":

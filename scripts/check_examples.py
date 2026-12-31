@@ -85,8 +85,16 @@ def check_example(path, compile_command):
     if not expected.is_file():
         return "expected output missing", name, ""
 
+    try:
+        expected_text = load_expected(expected)
+    except (OSError, UnicodeError) as error:
+        return "expected output unreadable", name, type(error).__name__
+
     # Run the file's public class, not any private/helper class above it.
-    source = path.read_text(encoding="utf-8-sig")
+    try:
+        source = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError) as error:
+        return "source unreadable", name, type(error).__name__
     classes = re.findall(r"\bpublic\s+class\s+([A-Za-z_$][\w$]*)", source)
     if len(classes) != 1:
         return "entry class ambiguous", name, ""
@@ -107,13 +115,17 @@ def check_example(path, compile_command):
             if run.returncode:
                 return "run failed", name, run.stderr.strip()
 
-            if normalise_output(run.stdout) != load_expected(expected):
+            if normalise_output(run.stdout) != expected_text:
                 return "output mismatch", name, (
-                    f"Expected: {load_expected(expected)!r}\n"
+                    f"Expected: {expected_text!r}\n"
                     f"Actual:   {normalise_output(run.stdout)!r}"
                 )
         except subprocess.TimeoutExpired:
             return "timed out", name, ""
+        except OSError as error:
+            return "process unavailable", name, type(error).__name__
+        except UnicodeError as error:
+            return "process output unreadable", name, type(error).__name__
     return "pass", name, ""
 
 
